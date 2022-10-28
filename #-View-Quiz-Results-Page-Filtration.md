@@ -133,7 +133,8 @@ What if `assignmentStatusFilter = 'completed-only'`? Then we check if `student.c
 ```
 You get the picture from here onwards.
 
-## 3. Most of the `application` filters are present in the `filters` state variable:
+## 3. Application `filters`
+Most of the `application` filters are present in the `filters` state variable:
 ```javascript
   const [filters, setFilters] = useState([]);
 ```
