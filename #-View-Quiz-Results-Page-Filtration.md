@@ -188,8 +188,8 @@ If a field has `integer_type` values, its object in the `filters` array looks li
       },
 ```
 Notice that it has 5 other properties as well:
-- `min`: the minimum value this integer property can have (used for the slider)
-- `max`: the maximum value this integer property can have (used for the slider)
+- `min`: the minimum value this integer property can have (used for the slider, not for filtration)
+- `max`: the maximum value this integer property can have (used for the slider, not for filtration)
 - `increment`: how much should the HTML slider (see screenshot above) increment this integer value every time you move it one unit
 - `value`: the current value of this filter set using the slider (this is used in filtration)
 - `unit`: for displaying next to the slider
@@ -275,3 +275,166 @@ Now that we know how the filters array is structured, let's see how it is used i
   }, [filters, assignmentStatusFilter, min_score]);
 ```
 
+In the above piece of code, `show_this_application` checks for the `min_score` and `assignmentStatusFilter` values. If after those two checks, `show_this_application = false`, then we don't need to check our application `filters` array because this student is going to be hidden. 
+> To be hidden, a student need only fail one filter, but to be displayed, the student must successfully pass every filter.
+
+So, we modify our callback to the following:
+```javascript
+    useEffect(() => {
+    setFilteredStudents(
+      students.filter((student) => {
+        let show_this_application =
+          student.percentage_total < min_score
+            ? false
+            : assignmentStatusFilter == "all"
+            ? true
+            : assignmentStatusFilter == "completed-only" && student.completed
+            ? true
+            : assignmentStatusFilter == "not-completed-only" &&
+              !student.completed
+            ? true
+            : assignmentStatusFilter == "started-only" &&
+              (student.started || student.completed)
+            ? true
+            : assignmentStatusFilter == "started-not-completed-only" &&
+              student.started &&
+              !student.completed
+            ? true
+            : assignmentStatusFilter == "not-started-only" && !student.started
+            ? true
+            : false;
+        if (!show_this_application) return false;
+        // otherwise if show_this_application is true, we need to then check our filters array
+      });
+    );
+
+  }, [filters, assignmentStatusFilter, min_score]);
+```
+From this point forwards, I will only write the code that comes after
+```javascript
+    if (!show_this_application) return false;
+    //here
+```
+
+Now that this student has passed through the first two hoops, we make him/her pass through the remaining hoops in `filters`. We traverse every filter of `filters` and match its value with the student:
+```javascript
+    for (let i = 0; i < filters.length; i++) {
+       const filter = filters[i];
+       //match filter with student values
+    }
+```
+
+Let's start with `integer_type` fields. If this field's `filter_type` is `integer_value` and the student's value for this field is less than this field's filter value, then we hide this student.
+```javascript
+    for (let i = 0; i < filters.length; i++) {
+       const filter = filters[i];
+       if (
+            filter.filter_type == "integer_value" &&
+            student[filter.name] < filter.value
+          ) {
+            show_this_application = false;
+            break;
+          }
+    }
+```
+And then let's handle `fixed_value` fields:
+```javascript
+       else if (
+            filter.filter_type == "fixed_values"
+            // && other conditions
+       ) {
+            show_this_application = false;
+            break;
+       }
+```
+What should these other conditions be? First, let's make sure the `possible_values` array is not empty:
+```javascript
+       else if (
+            filter.filter_type == "fixed_values" &&
+            filter.possible_values.length > 0 &&
+            // other conditions
+       ) {
+            show_this_application = false;
+            break;
+       }
+```
+Then, let's check if the admin user has checked any of these possible values. Because if he hasn't, then that means the admin does not wish to apply this filter, in which case we do not hide the student based on this filter. So we have an array `possible_values` with structure:
+```javascript
+    [
+      {value: 'male', checked: false }, 
+      {value: 'female', checked: false }, 
+      {value: 'other', checked: false }
+    ]
+```
+We need to check if any of the `checked` booleans is true. We can do it using array `reduce()`:
+```javascript
+            filter.possible_values.reduce(
+              (prev, cur) => {
+                 if (prev) return prev;
+                 if (cur.checked) return true;
+                 else return false;
+               },
+            false)
+```
+Take some time to convince yourself of this. We add this condition to our else statement:
+```javascript
+       else if (
+            filter.filter_type == "fixed_values" &&
+            filter.possible_values.length > 0 &&
+            filter.possible_values.reduce((prev, cur) => {
+              if (prev) return prev;
+              if (cur.checked) return true;
+              else return false;
+            }, false) &&
+            //further checks
+       ) {
+            show_this_application = false;
+            break;
+       }
+```
+So if this reducer returns `false`, that means none of the possible values is `checked`, which is the default state when the page loads:
+<img width="604" alt="image" src="https://user-images.githubusercontent.com/34311857/198565527-f7663ac5-d5a5-438c-8558-6426b01e2363.png">
+Which means we should not bother checking what the student's value for this field is because this filter is not applied. All values of these field are acceptable.
+
+But if this reducer returns `true`, then we need to check if the `possible_value` that is `checked` exists in this student. For example, if the admin user has checked `male`, then we need to see if this student's gender is male. We again write an array `reduce()`:
+
+```javascript
+            filter.possible_values.reduce(
+              (prev, cur) => {
+                 if (prev) return prev;
+                 else if (cur.checked && cur.value == student[filter.name])
+                   return true;
+                 else return false;
+              }, 
+            false)
+```
+This reducer looks for the `possible_value` that has `checked==true` and as soon as it finds it, it compares the student's value with that possible value:
+```javascript
+                  else if (cur.checked && cur.value == student[filter.name])
+                     return true;
+```
+If this condition matches, then this student can be made visible because he has a checked value for this field. The student needs to only have one of the checked values to pass this test. 
+
+So if this reducer returns `false`, that means the student failed this test and we need to hide it. So we place this check in our else statement:
+```javascript
+       else if (
+            filter.filter_type == "fixed_values" &&
+            filter.possible_values.length > 0 &&
+            filter.possible_values.reduce((prev, cur) => {
+              if (prev) return prev;
+              if (cur.checked) return true;
+              else return false;
+            }, false) &&
+            filter.possible_values.reduce((prev, cur) => {
+              if (prev) return prev;
+              else if (cur.checked && cur.value == student[filter.name])
+                return true;
+              else return false;
+            }, false) == false
+       ) {
+            show_this_application = false;
+            break;
+       }
+```
+Notice the `== false` in the end. 
+Now this else statement is complete, and by virtue of it, our filtration feature as well.
